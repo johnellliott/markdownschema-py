@@ -1,0 +1,7 @@
+include README.md
+include LICENSE
+include CONTRIBUTING.md
+recursive-include examples *.md *.html
+recursive-include tests *.py
+global-exclude __pycache__
+global-exclude *.py[co]
