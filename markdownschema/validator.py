@@ -144,7 +144,7 @@ def validate_markdown(doc_md: str, compiled_schema: SchemaNode) -> dict:
     """
     doc_headings = parse_headings(doc_md)
     doc_tree = build_doc_tree(doc_headings)
-    errors = []
+    errors: List[ErrorObj] = []
     compare_siblings(compiled_schema.children, doc_tree.children, 1, doc_md, errors, [])
     return {'ok': len(errors) == 0, 'errors': errors}
 
@@ -581,7 +581,7 @@ def compare_siblings(
             seq.append(s)
 
     i = 0  # ordered matching across siblings
-    matched = [[] for _ in seq]
+    matched: List[List[DocNode]] = [[] for _ in seq]
     extras = []
 
     for d in doc_sibs:
@@ -721,7 +721,7 @@ def match_header(m: Matcher, text: str) -> bool:
         return True
     if m.type == 'exact':
         return text == m.value
-    if m.type == 'regex':
+    if m.type == 'regex' and m.pattern:
         return bool(m.pattern.match(text))
     return False
 
@@ -740,7 +740,7 @@ def match_desc(m: Matcher) -> str:
         return '*'
     if m.type == 'exact':
         return f'"{m.value}"'
-    if m.type == 'regex':
+    if m.type == 'regex' and m.pattern:
         s = m.pattern.pattern
         return s[:157] + '…' if len(s) > 160 else s
     return '(unknown)'
@@ -972,6 +972,9 @@ def maybe_hint_on_near_miss_children(
     """
     # Only for regex headers
     if not schema_node or not schema_node.matcher or schema_node.matcher.type != 'regex':
+        return
+
+    if not schema_node.matcher.pattern:
         return
 
     for d in doc_siblings:
