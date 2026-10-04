@@ -26,6 +26,8 @@ class ErrorObj:
     column: Optional[int] = None
     expected: Optional[Any] = None
     actual: Optional[Any] = None
+    schema_line: Optional[int] = None
+    hints: Optional[List[str]] = None
 
 
 @dataclass
@@ -593,16 +595,20 @@ def compare_siblings(
             extras.append(d)
         else:
             # Try to determine the expected schema node for better error message
-            expected_node = seq[i] if i < len(seq) else None
+            expected_node, diagnostic_hints = heading_diagnostics(seq, d.text, i)
             level_desc = format_level(level, expected_node.label if expected_node else None)
 
             push_error(errors, ErrorObj(
                 code='unexpected-heading',
-                message=f'Unexpected heading "{heading_label(d)}" at {level_desc}',
+                message=f'Unexpected heading "{heading_label(d)}" at {level_desc}' +
+                        (' ' + ' '.join(diagnostic_hints) if diagnostic_hints else ''),
                 path=' > '.join(path_stack + [heading_label(d)]),
                 line=d.pos['line'] if d.pos else None,
                 column=d.pos.get('column') if d.pos else None,
-                expected=[match_desc(s.matcher) for s in seq]
+                expected=[match_desc(s.matcher) for s in seq],
+                actual=d.raw_text or d.text,
+                schema_line=expected_node.pos.get('line') if expected_node and expected_node.pos else None,
+                hints=diagnostic_hints
             ))
 
             hint = diagnose_date_range_token(d.raw_text or d.text)
@@ -746,6 +752,35 @@ def match_desc(m: Matcher) -> str:
     return '(unknown)'
 
 
+def heading_diagnostics(seq, text, start):
+    """Explain a failed match without changing acceptance or guessing regex intent."""
+    earlier = [s for s in seq[:start] if match_header(s.matcher, text)]
+    if earlier:
+        node = earlier[0]
+        return node, ["Heading matches an earlier schema rule but appears out of order."]
+    aliases = {
+        "jan": "January", "feb": "February", "mar": "March", "apr": "April",
+        "may": "May", "jun": "June", "jul": "July", "aug": "August", "sep": "September",
+        "sept": "September", "oct": "October", "nov": "November", "dec": "December",
+    }
+    # Examine only a terminal parenthesised date field. Never rewrite body text,
+    # names, organisations or arbitrary regex patterns.
+    date = re.search(r"\(([^()\n]*\d{4}[^()\n]*)\)\s*$", text)
+    if date:
+        hints = []
+        def expand(m):
+            literal = m.group(1)
+            replacement = aliases.get(literal.rstrip(".").lower())
+            if not replacement or literal == replacement:
+                return m.group(0)
+            hints.append(f'Month token "{literal}" is not accepted here; use "{replacement}".')
+            return replacement + m.group(2)
+        candidate_date = re.sub(r"\b([A-Za-z]{3,4}\.?)(\s+)(?=\d{4}\b)", expand, date.group(1))
+        candidate = text[:date.start(1)] + candidate_date + text[date.end(1):]
+        matches = [s for s in seq[start:] if s.matcher.type == "regex" and match_header(s.matcher, candidate)]
+        if candidate != text and len(matches) == 1:
+            return matches[0], list(dict.fromkeys(hints))
+    return (seq[start] if start < len(seq) else None), []
 def diagnose_date_range_token(s: str) -> Optional[str]:
     """
     Diagnose common date range token mistakes.
